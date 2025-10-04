@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="hi">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Quiz Shooter — Student</title>
+<style>
+  body{margin:0;font-family:system-ui;background:#004d40;color:#fff;overflow:hidden;}
+  #joinScreen{position:fixed;top:0;left:0;width:100%;height:100%;display:flex;align-items:center;justify-content:center;background:#000c;z-index:1000;}
+  #joinBox{background:#fff;color:#000;padding:20px;border-radius:12px;max-width:320px;width:90%;text-align:center;}
+  #joinBox input{width:100%;padding:10px;margin:10px 0;border-radius:6px;border:1px solid #999;}
+  #joinBox button{width:100%;padding:10px;background:#007bff;color:#fff;border:0;border-radius:6px;font-weight:700;margin:5px;}
+  
+  #stage{position:relative;width:100%;height:100vh;background:linear-gradient(#00695c,#004d40);}
+  #hud{position:absolute;top:10px;left:10px;background:rgba(0,0,0,0.5);padding:8px 12px;border-radius:8px;z-index:500;}
+  #player{position:absolute;left:80px;bottom:80px;width:90px;height:140px;z-index:90;touch-action:none;cursor:pointer;}
+  .boy{width:90px;height:140px;border-radius:12px;background-size:cover;background-position:center;}
+
+  .led{position:absolute;width:240px;background:#fff;border:4px solid red;border-radius:14px;
+  display:flex;flex-direction:column;align-items:center;justify-content:center;color:#000;font-weight:700;
+  box-shadow:0 6px 18px rgba(0,0,0,0.35);cursor:grab;user-select:none;overflow:hidden; min-height:80px; height:auto; touch-action:none;}
+  .led .id{font-size:12px;color:#444;}
+  .led .text{margin-top:4px;line-height:1.2;word-wrap:break-word;white-space:normal;text-align:center;padding:0 5px;max-width:100%;}
+  .led.q{border-color:#1e88e5;}
+  .bullet{position:absolute;width:12px;height:18px;background:yellow;border:2px solid #000;border-radius:4px;z-index:120;transform:translate(-50%,-50%);touch-action:none;}
+  #quizOver{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);background:#000c;padding:20px 30px;border-radius:12px;font-size:22px;font-weight:800;display:none;}
+</style>
+</head>
+<body>
+
+<div id="joinScreen">
+  <div id="joinBox">
+    <h3>Enter Your Name</h3>
+    <input type="text" id="studentName" placeholder="Your name">
+
+    <button onclick="joinAnonymously()">Join as Guest</button>
+
+    <hr>
+
+    <h3>Or use Email & Password</h3>
+    <input type="email" id="studentEmail" placeholder="Email (optional)">
+    <input type="password" id="studentPassword" placeholder="Password (optional)">
+    <button onclick="joinGame()">Sign Up / Login</button>
+  </div>
+</div>
+
+<div id="stage">
+  <div id="hud">
+    Score: <span id="score">0</span> बादाम |  
+    Q: <span id="qIndex">0</span>/<span id="qTotal">0</span>
+  </div>
+  <div id="player"><div class="boy" id="boyImg"></div></div>
+
+  <div class="led q" id="ledQ" style="left:calc(50% - 120px);top:30px;">
+    <div class="id">Q</div><div class="text">--</div>
+  </div>
+  <div class="led" id="ledA" style="left:40px;top:150px;"><div class="id">A</div><div class="text">--</div></div>
+  <div class="led" id="ledB" style="left:calc(50% - 120px);top:150px;"><div class="id">B</div><div class="text">--</div></div>
+  <div class="led" id="ledC" style="left:40px;top:260px;"><div class="id">C</div><div class="text">--</div></div>
+  <div class="led" id="ledD" style="left:calc(50% - 120px);top:260px;"><div class="id">D</div><div class="text">--</div></div>
+  <div id="quizOver">✅ Quiz Over</div>
+</div>
+
+<audio id="shootSound" src="https://www.soundjay.com/mechanical/sounds/snap-click-1.mp3"></audio>
+<audio id="blastSound" src="https://www.fesliyanstudios.com/play-mp3/6965"></audio>
+
+<script src="https://www.gstatic.com/firebasejs/9.22.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.22.2/firebase-database-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.22.2/firebase-auth-compat.js"></script>
+
+<script>
+const firebaseConfig={
+  apiKey:"AIzaSyA-qGO1eQy7ur8V0QTw6WPozV_oNq4kaik",
+  authDomain:"live-multiplayer-quiz.firebaseapp.com",
+  databaseURL:"https://live-multiplayer-quiz-default-rtdb.firebaseio.com",
+  projectId:"live-multiplayer-quiz",
+  storageBucket:"live-multiplayer-quiz.appspot.com",
+  messagingSenderId:"552022072028",
+  appId:"1:552022072028:web:202e296a5248afa81e7219"
+};
+firebase.initializeApp(firebaseConfig);
+const db=firebase.database();
+
+let myName="", myScore=0, myKey="";
+let currentQuestion=null, totalQuestions=0;
+let answered=false, dragMoved=false;
+
+// ---------- Anonymous Join ----------
+function joinAnonymously(){
+  myName = document.getElementById("studentName").value.trim();
+  if(!myName){ alert("Enter your name"); return; }
+  firebase.auth().signInAnonymously()
+    .then(userCred => {
+      myKey = userCred.user.uid;
+      db.ref("scores/"+myKey).set({name: myName, score:0});
+      db.ref("students/"+myKey).set({index:0,total:0});
+      document.getElementById("joinScreen").style.display="none";
+      listenCurrentQuestion();
+    })
+    .catch(err => alert("Error: "+err.message));
+}
+
+// ---------- Email/Password Join ----------
+function joinGame(){
+  myName = document.getElementById("studentName").value.trim();
+  const email = document.getElementById("studentEmail").value.trim();
+  const password = document.getElementById("studentPassword").value;
+
+  if(!myName){ alert("Enter your name"); return; }
+  if(!email || !password){ alert("Fill email & password or use Guest"); return; }
+
+  firebase.auth().signInWithEmailAndPassword(email,password)
+    .then(userCred => { onLogin(userCred.user.uid); })
+    .catch(error=>{
+      if(error.code==="auth/user-not-found"){
+        firebase.auth().createUserWithEmailAndPassword(email,password)
+          .then(userCred => onLogin(userCred.user.uid))
+          .catch(err => alert("Error: "+err.message));
+      } else alert("Error: "+error.message);
+    });
+}
+
+function onLogin(uid){
+  myKey = uid;
+  db.ref("scores/"+myKey).set({name:myName, score:0});
+  db.ref("students/"+myKey).set({index:0,total:0});
+  document.getElementById("joinScreen").style.display="none";
+  listenCurrentQuestion();
+}
+
+// ---------- Listen Current Question ----------
+function listenCurrentQuestion(){
+  db.ref("students/"+myKey).on("value",snap=>{
+    const st=snap.val();
+    if(!st || !st.currentQuestion){return;}
+    currentQuestion=st.currentQuestion;
+    totalQuestions=st.total || 0;
+    updateQuestionDisplay(st.index);
+    answered=false;
+  });
+}
+
+// ---------- Update UI ----------
+function updateQuestionDisplay(idx){
+  if(!currentQuestion || currentQuestion.correct===-1){
+    document.getElementById("quizOver").style.display="block";
+    return;
+  }
+  document.getElementById("quizOver").style.display="none";
+  document.querySelector("#ledQ .text").innerText=currentQuestion.q;
+  document.querySelector("#ledA .text").innerText=currentQuestion.options[0];
+  document.querySelector("#ledB .text").innerText=currentQuestion.options[1];
+  document.querySelector("#ledC .text").innerText=currentQuestion.options[2];
+  document.querySelector("#ledD .text").innerText=currentQuestion.options[3];
+  document.getElementById("qIndex").innerText=(idx||0)+1;
+  document.getElementById("qTotal").innerText=totalQuestions;
+}
+
+// ---------- Draggable ----------
+function makeDraggable(el){
+  let offsetX=0,offsetY=0,isDragging=false;
+  const stage=document.getElementById("stage");
+  function move(e){
+    if(!isDragging) return;
+    const stageRect=stage.getBoundingClientRect();
+    const clientX=(e.type.includes("mouse")?e.clientX:e.touches[0].clientX);
+    const clientY=(e.type.includes("mouse")?e.clientY:e.touches[0].clientY);
+    let x=clientX-stageRect.left-offsetX;
+    let y=clientY-stageRect.top-offsetY;
+    x=Math.max(0,Math.min(x,stage.clientWidth-el.offsetWidth));
+    y=Math.max(0,Math.min(y,stage.clientHeight-el.offsetHeight));
+    el.style.left=x+"px"; el.style.top=y+"px";
+  }
+  function stop(){isDragging=false;document.removeEventListener("mousemove",move);document.removeEventListener("mouseup",stop);document.removeEventListener("touchmove",move);document.removeEventListener("touchend",stop);}
+  function start(e){
+    isDragging=true;
+    const rect=el.getBoundingClientRect();
+    const stageRect=stage.getBoundingClientRect();
+    const clientX=(e.type.includes("mouse")?e.clientX:e.touches[0].clientX);
+    const clientY=(e.type.includes("mouse")?e.clientY:e.touches[0].clientY);
+    offsetX=clientX-rect.left; offsetY=clientY-rect.top;
+    document.addEventListener("mousemove",move);
+    document.addEventListener("mouseup",stop);
+    document.addEventListener("touchmove",move);
+    document.addEventListener("touchend",stop);
+    e.preventDefault();
+  }
+  el.addEventListener("mousedown",start);
+  el.addEventListener("touchstart",start);
+}
+makeDraggable(document.getElementById("player"));
+document.querySelectorAll(".led").forEach(makeDraggable);
+
+// ---------- Shooter ----------
+document.getElementById("boyImg").style.backgroundImage="url('https://media.giphy.com/media/3oEduQAsYcJKQH2XsI/giphy.gif')";
+const stage=document.getElementById("stage");
+const player=document.getElementById("player");
+const shootSound=document.getElementById("shootSound");
+const blastSound=document.getElementById("blastSound");
+
+function shootBullet(){
+  if(!currentQuestion || currentQuestion.correct===-1) return;
+  if(answered) return;
+
+  let b=document.createElement("div"); b.className="bullet";
+  let rect=player.getBoundingClientRect();
+  let stageRect=stage.getBoundingClientRect();
+  let startX=rect.left+rect.width/2-stageRect.left;
+  let startY=rect.top-stageRect.top;
+  b.style.left=startX+"px"; b.style.top=startY+"px"; stage.appendChild(b);
+
+  try{ shootSound.currentTime=0; }catch(e){} shootSound.play();
+  let y=startY;
+  const interval=setInterval(()=>{
+    y-=12; b.style.top=y+"px";
+    let leds=[document.getElementById("ledA"),document.getElementById("ledB"),document.getElementById("ledC"),document.getElementById("ledD")];
+    for(let j=0;j<leds.length;j++){
+      let led = leds[j];
+      let r = led.getBoundingClientRect();
+      let br = b.getBoundingClientRect();
+      if(!(br.right<r.left||br.left>r.right||br.bottom<r.top||br.top>r.bottom)){
+        if(!answered){
+          answered=true;
+          if(j===currentQuestion.correct){
+            try{ blastSound.currentTime=0; }catch(e){} blastSound.play();
+            myScore++; document.getElementById("score").innerText=myScore;
+            db.ref("scores/"+myKey).update({score:myScore});
+            speechSynthesis.speak(new SpeechSynthesisUtterance("शाबाश "+myName));
+          } else {
+            speechSynthesis.speak(new SpeechSynthesisUtterance("गलत जवाब "+myName));
+          }
+          db.ref("students/"+myKey+"/index").once("value").then(snap=>{
+            let idx=(snap.val()||0)+1;
+            db.ref("questions").once("value").then(qsnap=>{
+              let arr=qsnap.val()||[];
+              if(idx>=arr.length){
+                db.ref("students/"+myKey).update({
+                  index: idx, currentQuestion:{q:"✅ Quiz Over", options:["-","-","-","-"], correct:-1}
+                });
+              } else {
+                db.ref("students/"+myKey).update({index: idx, currentQuestion: arr[idx]});
+              }
+            });
+          });
+        }
+        clearInterval(interval); if(b.parentNode) b.parentNode.removeChild(b);
+        break;
+      }
+    }
+    if(y<0){ clearInterval(interval); if(b.parentNode) b.parentNode.removeChild(b);}
+  },25);
+}
+
+player.addEventListener("mousedown",()=>{dragMoved=false;});
+player.addEventListener("mousemove",()=>{dragMoved=true;});
+player.addEventListener("mouseup",()=>{if(!dragMoved) shootBullet();});
+player.addEventListener("touchstart",()=>{dragMoved=false;});
+player.addEventListener("touchmove",()=>{dragMoved=true;});
+player.addEventListener("touchend",()=>{if(!dragMoved) shootBullet();});
+</script>
+</body>
+</html>
